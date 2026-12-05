@@ -1,14 +1,21 @@
 """AST & structural line-locking parser for code-companion.
 
 Identifies lines that MUST stay verbatim from file B:
-1. Unchanged lines (diff `equal` blocks between A and B)
+1. Unchanged lines (diff `equal` blocks between A and B) that are NOT part of a
+   touched logical statement
 2. Module import / include statements
 3. Class / method / function / definition declaration headers (and decorators)
 4. Blank separator lines (preserves visual paragraph rhythm and keeps slots compact)
 
+When a multi-line logical statement (e.g. a wrapped call, tuple/dict literal or
+assignment) contains at least one changed line, the WHOLE statement joins the
+replaceable slot even if some of its physical lines are diff-equal. This keeps a
+companion explanation from splitting one definition into "half comment, half raw
+code" fragments.
+
 All remaining changed lines are grouped into contiguous replaceable slots with
-exact line budgets, indentation metadata, enclosing symbol context, and
-corresponding removed lines from file A.
+exact line budgets, indentation metadata, enclosing symbol context, per-statement
+spans, and corresponding removed lines from file A.
 """
 
 from __future__ import annotations
@@ -79,6 +86,126 @@ def leading_whitespace(line: str) -> str:
     while idx < n and line[idx] in (" ", "\t"):
         idx += 1
     return line[:idx]
+
+
+_HASH_COMMENT_LANGS = {"python", "shell", "ruby", "r", "yaml", "toml"}
+_DASH_COMMENT_LANGS = {"lua", "sql"}
+
+
+def _python_logical_groups(source: str) -> list[tuple[int, int]]:
+    """Logical lines of a Python source via tokenize (1-based inclusive)."""
+    groups: list[tuple[int, int]] = []
+    cur_start: int | None = None
+    cur_end = 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            ttype = tok.type
+            if ttype in (tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
+                continue
+            if ttype == tokenize.ENDMARKER:
+                break
+            if ttype == tokenize.NEWLINE:
+                if cur_start is not None:
+                    groups.append((cur_start, max(cur_end, tok.start[0])))
+                cur_start, cur_end = None, 0
+                continue
+            if cur_start is None:
+                cur_start = tok.start[0]
+            cur_end = max(cur_end, tok.end[0])
+    except (tokenize.TokenError, IndentationError):
+        return []
+    if cur_start is not None:
+        groups.append((cur_start, cur_end))
+    return groups
+
+
+def _generic_logical_groups(
+    lines: list[str],
+    hash_comments: bool = False,
+    dash_comments: bool = False,
+) -> list[tuple[int, int]]:
+    """Bracket / line-continuation logical lines for non-Python sources.
+
+    Only parentheses and square brackets continue a logical line; braces are
+    treated as statement blocks (function/class bodies), so one changed line
+    never swallows an entire block.
+    """
+    groups: list[tuple[int, int]] = []
+    start: int | None = None
+    depth = 0
+    continued = False
+    for idx, raw in enumerate(lines, start=1):
+        stripped = raw.strip()
+        if start is None and not stripped:
+            continue
+        if start is None:
+            start = idx
+        quote: str | None = None
+        escaped = False
+        i = 0
+        while i < len(raw):
+            ch = raw[i]
+            nxt = raw[i + 1] if i + 1 < len(raw) else ""
+            if quote:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+            elif ch in ("'", '"', "`"):
+                quote = ch
+            elif ch == "/" and nxt == "/":
+                break
+            elif ch == "/" and nxt == "*":
+                endpos = raw.find("*/", i + 2)
+                if endpos == -1:
+                    break
+                i = endpos + 1
+            elif hash_comments and ch == "#":
+                break
+            elif dash_comments and ch == "-" and nxt == "-":
+                break
+            elif ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth = max(0, depth - 1)
+            i += 1
+        continued = raw.rstrip().endswith("\\")
+        if depth == 0 and not continued:
+            groups.append((start, idx))
+            start = None
+    if start is not None:
+        groups.append((start, len(lines)))
+    return groups
+
+
+def compute_logical_line_groups(source: str, language: str) -> list[tuple[int, int]]:
+    """Return (start, end) logical-statement spans for the given source."""
+    lines = split_lines_keep_none(source)
+    if language == "python":
+        groups = _python_logical_groups(source)
+        if groups:
+            return groups
+        return _generic_logical_groups(lines, hash_comments=True)
+    return _generic_logical_groups(
+        lines,
+        hash_comments=language in _HASH_COMMENT_LANGS,
+        dash_comments=language in _DASH_COMMENT_LANGS,
+    )
+
+
+def expand_to_logical_statements(
+    changed_lines: set[int], logical_groups: list[tuple[int, int]]
+) -> set[int]:
+    """Grow changed lines so a touched logical statement is never split."""
+    expanded = set(changed_lines)
+    for g_start, g_end in logical_groups:
+        if g_end <= g_start:
+            continue
+        if any(ln in changed_lines for ln in range(g_start, g_end + 1)):
+            expanded.update(range(g_start, g_end + 1))
+    return expanded
 
 
 @dataclass
@@ -366,6 +493,23 @@ def build_file_slots(
         idx for idx, line in enumerate(b_lines, start=1) if line.strip() == ""
     }
 
+    # A touched multi-line statement must be explained and replaced as a whole:
+    # diff-equal interior lines (e.g. an unchanged comprehension line inside a
+    # renamed tuple assignment) join the slot instead of staying raw code.
+    logical_groups = compute_logical_line_groups(b_text, analysis.language)
+    touched_statements = [
+        (g_start, g_end)
+        for g_start, g_end in logical_groups
+        if g_end > g_start
+        and any(ln in changed_lines for ln in range(g_start, g_end + 1))
+    ]
+    changed_lines = expand_to_logical_statements(changed_lines, logical_groups)
+    unchanged_lines -= changed_lines
+    # Only blank lines *inside* a touched statement (e.g. a multi-line string or
+    # parenthesised expression) join the slot; separator blank lines stay locked.
+    for g_start, g_end in touched_statements:
+        blank_lines.difference_update(range(g_start, g_end + 1))
+
     locked_lines: set[int] = (
         unchanged_lines
         | analysis.import_lines
@@ -429,6 +573,11 @@ def build_file_slots(
                 "start_line": start,
                 "end_line": end,
                 "line_budget": end - start + 1,
+                "logical_statements": [
+                    {"start": g_start, "end": g_end}
+                    for g_start, g_end in logical_groups
+                    if g_start >= start and g_end <= end
+                ],
                 "enclosing_symbols": enclosing,
                 "a_removed": a_removed,
                 "context_before": [

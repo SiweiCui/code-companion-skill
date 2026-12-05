@@ -488,6 +488,21 @@ def verify_one_file(work_dir: Path, mf: dict[str, Any]) -> dict[str, Any]:
     if empty_slots:
         warnings.append(f"Slots with no explanation text: {', '.join(empty_slots[:5])}")
 
+    statement_line_violations: list[int] = []
+    for slot in slot_doc["slots"]:
+        for stmt in slot.get("logical_statements", []):
+            if stmt["end"] <= stmt["start"]:
+                continue
+            for ln in range(stmt["start"] + 1, stmt["end"] + 1):
+                if c_lines[ln - 1].strip():
+                    statement_line_violations.append(ln)
+    if statement_line_violations:
+        sample = ", ".join(f"L{n}" for n in statement_line_violations[:5])
+        errors.append(
+            "Multi-line statements must carry one complete explanation on their "
+            f"first line, continuation lines blank: {sample}"
+        )
+
     return {
         "path": relpath,
         "ok": len(errors) == 0,

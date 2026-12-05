@@ -47,6 +47,7 @@
     --cc-cmt: var(--muted-foreground, #6e7681);
     --cc-exp-text: var(--foreground, #e6edf3);
     --cc-mono: var(--font-mono, "Cascadia Code", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace);
+    --cc-cjk-read: "HarmonyOS Sans SC", "MiSans", "Source Han Sans SC", "Noto Sans SC", "PingFang SC", "DengXian", "等线", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
     display: flex;
     flex-direction: column;
     background: var(--background, #0d1117);
@@ -366,8 +367,13 @@
   /* Companion column: clean distraction-free surface */
   td.c-code.role-explained {
     color: var(--cc-exp-text);
+    font-family: var(--cc-cjk-read);
   }
   td.c-code.role-unchanged {
+    opacity: 0.65;
+  }
+  /* Unchanged imports / __all__: same muted look as untouched code */
+  tr.row-eq td.c-code.role-import {
     opacity: 0.65;
   }
 
@@ -413,6 +419,10 @@
     border-radius: 2px;
     padding: 0 1px;
   }
+  mark.cc-hit.cc-hit-current {
+    background: rgba(234, 179, 8, 0.85);
+    box-shadow: 0 0 0 1px rgba(234, 179, 8, 0.9);
+  }
 </style>
 </head>
 <body>
@@ -432,6 +442,7 @@
     query: '',
     expandedFolds: new Set(),
     hunkCursor: -1,
+    hitCursor: -1,
   };
 
   const PY_KW = new Set([
@@ -714,7 +725,7 @@
           </select>
           <button class="cc-btn" id="btn-prev" title="上一处改动">↑ 改动</button>
           <button class="cc-btn" id="btn-next" title="下一处改动">↓ 改动 (${hunks.length})</button>
-          <input class="cc-input" id="inp-search" type="search" placeholder="搜索代码或中文解释..." value="${escHtml(state.query)}" />
+          <input class="cc-input" id="inp-search" type="search" placeholder="搜索代码或解释（Enter 切换命中）" title="输入即跳到首个命中；Enter 下一个，Shift+Enter 上一个" value="${escHtml(state.query)}" />
         </div>
       </div>
 
@@ -770,9 +781,41 @@
       const el = root.querySelector(sel);
       if (!el) return;
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.classList.remove('jump-flash');
+      root.querySelectorAll('tr.jump-flash').forEach((row) => row.classList.remove('jump-flash'));
       void el.offsetWidth;
       el.classList.add('jump-flash');
+    };
+
+    // Scroll the search result into view (and flash its row) without moving the page.
+    const jumpToHit = (direction) => {
+      const scroller = document.getElementById('scroller');
+      if (!scroller) return 0;
+      const hits = scroller.querySelectorAll('mark.cc-hit');
+      if (!hits.length) {
+        state.hitCursor = -1;
+        return 0;
+      }
+      if (direction === 'first') {
+        state.hitCursor = 0;
+      } else if (state.hitCursor < 0 || state.hitCursor >= hits.length) {
+        state.hitCursor = direction > 0 ? 0 : hits.length - 1;
+      } else {
+        state.hitCursor = (state.hitCursor + direction + hits.length) % hits.length;
+      }
+      const hit = hits[state.hitCursor];
+      const sRect = scroller.getBoundingClientRect();
+      const hRect = hit.getBoundingClientRect();
+      scroller.scrollTop += hRect.top - sRect.top - sRect.height / 2 + hRect.height / 2;
+      scroller.scrollLeft += hRect.left - sRect.left - sRect.width / 2 + hRect.width / 2;
+      scroller.querySelectorAll('mark.cc-hit-current').forEach((m) => m.classList.remove('cc-hit-current'));
+      hit.classList.add('cc-hit-current');
+      const tr = hit.closest('tr');
+      if (tr) {
+        scroller.querySelectorAll('tr.jump-flash').forEach((row) => row.classList.remove('jump-flash'));
+        void tr.offsetWidth;
+        tr.classList.add('jump-flash');
+      }
+      return hits.length;
     };
 
     document.getElementById('sel-sym').addEventListener('change', (e) => {
@@ -797,18 +840,33 @@
 
     const inp = document.getElementById('inp-search');
     let timer = null;
+    const applyQuery = (val) => {
+      clearTimeout(timer);
+      state.query = val;
+      state.hitCursor = -1;
+      render();
+      const fresh = document.getElementById('inp-search');
+      if (fresh) {
+        fresh.focus();
+        fresh.setSelectionRange(val.length, val.length);
+      }
+      if (val.trim()) jumpToHit('first');
+    };
     inp.addEventListener('input', (e) => {
       clearTimeout(timer);
       const val = e.target.value;
-      timer = setTimeout(() => {
-        state.query = val;
-        render();
-        const fresh = document.getElementById('inp-search');
-        if (fresh) {
-          fresh.focus();
-          fresh.setSelectionRange(val.length, val.length);
-        }
-      }, 180);
+      timer = setTimeout(() => applyQuery(val), 180);
+    });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      clearTimeout(timer);
+      const val = inp.value;
+      if (val !== state.query) {
+        applyQuery(val);
+      } else {
+        jumpToHit(e.shiftKey ? -1 : 1);
+      }
     });
 
     // Slot hover highlight across After and Companion
