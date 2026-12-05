@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Code Companion · 三栏对齐 Diff 阅读器</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--background, #0d1117);
+    color: var(--foreground, #e6edf3);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  /* Local semantic tokens (never override Orca's own --* tokens on :root) */
+  .cc-app {
+    --cc-del-bg: rgba(248, 81, 73, 0.14);
+    --cc-del-ln: rgba(248, 81, 73, 0.24);
+    --cc-ins-bg: rgba(63, 185, 80, 0.13);
+    --cc-ins-ln: rgba(63, 185, 80, 0.24);
+    --cc-exp-bg: rgba(56, 139, 253, 0.09);
+    --cc-exp-border: rgba(56, 139, 253, 0.45);
+    --cc-def-bg: rgba(163, 113, 247, 0.14);
+    --cc-def-border: rgba(163, 113, 247, 0.65);
+    --cc-imp-bg: rgba(210, 153, 34, 0.10);
+    --cc-gap-bg: repeating-linear-gradient(
+      -45deg,
+      rgba(128, 128, 128, 0.05),
+      rgba(128, 128, 128, 0.05) 6px,
+      transparent 6px,
+      transparent 12px
+    );
+    --cc-hover: rgba(128, 128, 128, 0.10);
+    --cc-slot-hover: rgba(56, 139, 253, 0.15);
+    --cc-kw: #d94646;
+    --cc-kw: light-dark(#cf222e, #ff7b72);
+    --cc-str: #2563eb;
+    --cc-str: light-dark(#0a3069, #a5d6ff);
+    --cc-num: #0284c7;
+    --cc-num: light-dark(#0550ae, #79c0ff);
+    --cc-dec: #7c3aed;
+    --cc-dec: light-dark(#8250df, #d2a8ff);
+    --cc-cmt: var(--muted-foreground, #6e7681);
+    --cc-exp-text: var(--foreground, #e6edf3);
+    --cc-mono: var(--font-mono, "Cascadia Code", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace);
+    display: flex;
+    flex-direction: column;
+    background: var(--background, #0d1117);
+    color: var(--foreground, #e6edf3);
+  }
+  @media (prefers-color-scheme: light) {
+    .cc-app {
+      --cc-del-bg: rgba(220, 38, 38, 0.09);
+      --cc-del-ln: rgba(220, 38, 38, 0.16);
+      --cc-ins-bg: rgba(22, 163, 74, 0.09);
+      --cc-ins-ln: rgba(22, 163, 74, 0.16);
+      --cc-exp-bg: rgba(37, 99, 235, 0.07);
+      --cc-exp-border: rgba(37, 99, 235, 0.45);
+      --cc-def-bg: rgba(124, 58, 237, 0.10);
+      --cc-def-border: rgba(124, 58, 237, 0.60);
+      --cc-imp-bg: rgba(202, 138, 4, 0.09);
+      --cc-kw: #cf222e;
+      --cc-str: #0a3069;
+      --cc-num: #0550ae;
+      --cc-dec: #8250df;
+      --cc-cmt: #57606a;
+    }
+  }
+  .cc-app.standalone {
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* Header */
+  .cc-header {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border, #30363d);
+    background: var(--card, #161b22);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .cc-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .cc-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .cc-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    white-space: nowrap;
+  }
+  .cc-title {
+    font-weight: 600;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cc-meta {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #8b949e);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  /* File tabs */
+  .cc-file-bar {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .cc-file-tab {
+    appearance: none;
+    border: 1px solid var(--border, #30363d);
+    background: var(--background, #0d1117);
+    color: var(--foreground, #e6edf3);
+    border-radius: var(--radius, 6px);
+    padding: 5px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .cc-file-tab:hover {
+    background: var(--accent, #21262d);
+    color: var(--accent-foreground, #e6edf3);
+  }
+  .cc-file-tab.active {
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    border-color: var(--primary, #2563eb);
+  }
+  .cc-file-tab .cc-stat {
+    font-family: var(--cc-mono);
+    font-size: 11px;
+    opacity: 0.85;
+  }
+  .cc-tag-mod, .cc-tag-add {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .cc-tag-mod { background: rgba(210, 153, 34, 0.25); color: #e3b341; }
+  .cc-tag-add { background: rgba(63, 185, 80, 0.25); color: #3fb950; }
+  .cc-file-tab.active .cc-tag-mod,
+  .cc-file-tab.active .cc-tag-add {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+  }
+
+  /* Toolbar */
+  .cc-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border, #30363d);
+    background: var(--muted, #161b22);
+  }
+  .cc-btn-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .cc-btn, .cc-select, .cc-input {
+    border: 1px solid var(--border, #30363d);
+    background: var(--background, #0d1117);
+    color: var(--foreground, #e6edf3);
+    border-radius: var(--radius, 6px);
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .cc-btn {
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .cc-btn:hover {
+    background: var(--accent, #21262d);
+    color: var(--accent-foreground, #e6edf3);
+  }
+  .cc-btn.active {
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    border-color: var(--primary, #2563eb);
+  }
+  .cc-input {
+    width: 175px;
+    outline: none;
+  }
+  .cc-input:focus {
+    border-color: var(--ring, #58a6ff);
+  }
+
+  /* Summary & verify strip */
+  .cc-summary {
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--border, #30363d);
+    background: var(--card, #161b22);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .cc-summary-text {
+    color: var(--foreground, #e6edf3);
+    flex: 1 1 320px;
+  }
+  .cc-verify-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--cc-mono);
+    white-space: nowrap;
+  }
+  .cc-verify-ok {
+    background: rgba(63, 185, 80, 0.16);
+    color: #3fb950;
+    border: 1px solid rgba(63, 185, 80, 0.35);
+  }
+  .cc-verify-fail {
+    background: rgba(248, 81, 73, 0.16);
+    color: #f85149;
+    border: 1px solid rgba(248, 81, 73, 0.35);
+  }
+
+  /* Legend */
+  .cc-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted-foreground, #8b949e);
+  }
+  .cc-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    margin-right: 4px;
+    vertical-align: -1px;
+  }
+
+  /* Diff Viewport */
+  .cc-scroller {
+    overflow: auto;
+    position: relative;
+    background: var(--background, #0d1117);
+  }
+  .cc-app.inline .cc-scroller {
+    max-height: 620px;
+  }
+  .cc-app.standalone .cc-scroller {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  table.cc-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-family: var(--cc-mono);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  table.cc-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--card, #161b22);
+    border-bottom: 1px solid var(--border, #30363d);
+    padding: 6px 8px;
+    text-align: left;
+    font-family: var(--font-sans, sans-serif);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted-foreground, #8b949e);
+  }
+  table.cc-table th.col-ln {
+    width: 44px;
+    text-align: right;
+    padding-right: 6px;
+  }
+  table.cc-table th.col-sep,
+  table.cc-table td.col-sep {
+    border-left: 1px solid var(--border, #30363d);
+  }
+
+  table.cc-table col.c-ln { width: 44px; }
+  table.cc-table col.c-code { width: auto; }
+
+  td.ln {
+    width: 42px;
+    text-align: right;
+    padding: 1px 6px 1px 4px;
+    color: var(--muted-foreground, #6e7681);
+    user-select: none;
+    vertical-align: top;
+    font-size: 11px;
+    border-right: 1px solid var(--border, #21262d);
+  }
+  td.code {
+    padding: 1px 8px 1px calc(8px + min(var(--cc-ind, 0) * 1ch, 42%));
+    vertical-align: top;
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+  .nowrap td.code {
+    padding: 1px 8px 1px calc(8px + var(--cc-ind, 0) * 1ch);
+    white-space: pre;
+    word-break: normal;
+    overflow-wrap: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Diff cell semantics */
+  tr.row-del td.a-ln { background: var(--cc-del-ln); }
+  tr.row-del td.a-code { background: var(--cc-del-bg); }
+  tr.row-del td.b-ln, tr.row-del td.b-code, tr.row-del td.c-ln, tr.row-del td.c-code {
+    background: var(--cc-gap-bg);
+  }
+
+  tr.row-ins td.a-ln, tr.row-ins td.a-code { background: var(--cc-gap-bg); }
+  tr.row-ins td.b-ln { background: var(--cc-ins-ln); }
+  tr.row-ins td.b-code { background: var(--cc-ins-bg); }
+
+  tr.row-rep td.a-ln.has-val { background: var(--cc-del-ln); }
+  tr.row-rep td.a-code.has-val { background: var(--cc-del-bg); }
+  tr.row-rep td.a-ln.is-gap, tr.row-rep td.a-code.is-gap { background: var(--cc-gap-bg); }
+  tr.row-rep td.b-ln.has-val { background: var(--cc-ins-ln); }
+  tr.row-rep td.b-code.has-val { background: var(--cc-ins-bg); }
+  tr.row-rep td.b-ln.is-gap, tr.row-rep td.b-code.is-gap,
+  tr.row-rep td.c-ln.is-gap, tr.row-rep td.c-code.is-gap { background: var(--cc-gap-bg); }
+
+  /* Companion column: clean distraction-free surface */
+  td.c-code.role-explained {
+    color: var(--cc-exp-text);
+  }
+  td.c-code.role-unchanged {
+    opacity: 0.65;
+  }
+
+  tr.cc-row:hover td {
+    background-image: linear-gradient(rgba(128, 128, 128, 0.06), rgba(128, 128, 128, 0.06));
+  }
+  tr.cc-row.jump-flash td {
+    animation: cc-flash 1.2s ease-out;
+  }
+  @keyframes cc-flash {
+    0% { background: rgba(210, 153, 34, 0.40); }
+    100% {}
+  }
+
+  /* Fold bar */
+  tr.fold-row td {
+    background: var(--muted, #161b22);
+    color: var(--muted-foreground, #8b949e);
+    text-align: center;
+    padding: 4px 10px;
+    font-family: var(--font-sans, sans-serif);
+    font-size: 11.5px;
+    cursor: pointer;
+    border-top: 1px dashed var(--border, #30363d);
+    border-bottom: 1px dashed var(--border, #30363d);
+    user-select: none;
+  }
+  tr.fold-row:hover td {
+    background: var(--accent, #21262d);
+    color: var(--accent-foreground, #e6edf3);
+  }
+
+  /* Syntax classes */
+  .tok-kw  { color: var(--cc-kw); font-weight: 500; }
+  .tok-str { color: var(--cc-str); }
+  .tok-num { color: var(--cc-num); }
+  .tok-dec { color: var(--cc-dec); }
+  .tok-cmt { color: var(--cc-cmt); }
+  .tok-exp { color: var(--cc-exp-text); }
+  mark.cc-hit {
+    background: rgba(234, 179, 8, 0.45);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+</style>
+</head>
+<body>
+<div id="app" class="cc-app"></div>
+<script id="companion-data" type="application/json">__COMPANION_DATA__</script>
+<script>
+(function () {
+  const DATA = JSON.parse(document.getElementById('companion-data').textContent);
+  const root = document.getElementById('app');
+  root.classList.add(DATA.inlineMode ? 'inline' : 'standalone');
+
+  const state = {
+    fileIdx: 0,
+    mode: '3',          // '3' (Before|After|Companion), 'bc' (After|Companion), 'ab' (Before|After)
+    foldUnchanged: true,
+    softWrap: true,
+    query: '',
+    expandedFolds: new Set(),
+    hunkCursor: -1,
+  };
+
+  const PY_KW = new Set([
+    'False','None','True','and','as','assert','async','await','break','class','continue',
+    'def','del','elif','else','except','finally','for','from','global','if','import',
+    'in','is','lambda','nonlocal','not','or','pass','raise','return','try','while','with','yield'
+  ]);
+  const C_KW = new Set([
+    'auto','break','case','catch','class','const','constexpr','continue','default','delete',
+    'do','else','enum','export','extern','false','finally','fn','for','from','func','function',
+    'if','impl','import','in','inline','interface','let','match','namespace','new','null',
+    'private','protected','pub','public','return','static','struct','switch','template','this',
+    'throw','trait','true','try','type','typename','undefined','use','using','var','virtual','void','while'
+  ]);
+
+  function escHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function splitIndent(line) {
+    let i = 0, cols = 0;
+    while (i < line.length) {
+      if (line[i] === ' ') { cols += 1; i += 1; }
+      else if (line[i] === '\t') { cols += 4 - (cols % 4); i += 1; }
+      else break;
+    }
+    return { indentCols: cols, body: line.slice(i) };
+  }
+
+  function applyQueryMark(htmlText, query) {
+    if (!query) return htmlText;
+    const q = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(q, 'gi');
+    // Only highlight inside text nodes, not HTML tags
+    return htmlText.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, txt) => {
+      if (tag) return tag;
+      return txt.replace(re, (hit) => `<mark class="cc-hit">${hit}</mark>`);
+    });
+  }
+
+  function highlightCode(line, lang, commentPrefix, isCompanionExplained, query) {
+    if (!line) return '&nbsp;';
+    if (isCompanionExplained) {
+      // Preserve leading indentation, emphasize Chinese comment cleanly
+      const m = line.match(/^(\s*)(.*)$/);
+      const indent = escHtml(m[1]);
+      let rest = m[2];
+      let prefixHtml = '';
+      if (rest.startsWith(commentPrefix)) {
+        prefixHtml = `<span class="tok-cmt">${escHtml(commentPrefix)}</span>`;
+        rest = rest.slice(commentPrefix.length);
+      }
+      const html = `${indent}${prefixHtml}<span class="tok-exp">${escHtml(rest)}</span>`;
+      return applyQueryMark(html, query);
+    }
+
+    const kwSet = lang === 'python' ? PY_KW : C_KW;
+    const cmtPrefix = commentPrefix || '#';
+    let out = '';
+    let i = 0;
+    const n = line.length;
+
+    while (i < n) {
+      // Comment to EOL
+      if (line.startsWith(cmtPrefix, i)) {
+        out += `<span class="tok-cmt">${escHtml(line.slice(i))}</span>`;
+        break;
+      }
+      const ch = line[i];
+      // Decorator
+      if (ch === '@' && lang === 'python' && (i === 0 || /\s/.test(line[i - 1]))) {
+        let j = i + 1;
+        while (j < n && /[A-Za-z0-9_.]/.test(line[j])) j++;
+        out += `<span class="tok-dec">${escHtml(line.slice(i, j))}</span>`;
+        i = j;
+        continue;
+      }
+      // String
+      if (ch === '"' || ch === "'") {
+        const triple = line.slice(i, i + 3) === ch.repeat(3);
+        const quote = triple ? ch.repeat(3) : ch;
+        let j = i + quote.length;
+        while (j < n) {
+          if (line[j] === '\\') { j += 2; continue; }
+          if (line.startsWith(quote, j)) { j += quote.length; break; }
+          j++;
+        }
+        out += `<span class="tok-str">${escHtml(line.slice(i, j))}</span>`;
+        i = j;
+        continue;
+      }
+      // Number
+      if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]))) {
+        let j = i + 1;
+        while (j < n && /[0-9a-fA-FxXoObB._]/.test(line[j])) j++;
+        out += `<span class="tok-num">${escHtml(line.slice(i, j))}</span>`;
+        i = j;
+        continue;
+      }
+      // Identifier / Keyword
+      if (/[A-Za-z_]/.test(ch)) {
+        let j = i + 1;
+        while (j < n && /[A-Za-z0-9_]/.test(line[j])) j++;
+        const word = line.slice(i, j);
+        if (kwSet.has(word)) {
+          out += `<span class="tok-kw">${escHtml(word)}</span>`;
+        } else {
+          out += escHtml(word);
+        }
+        i = j;
+        continue;
+      }
+      out += escHtml(ch);
+      i++;
+    }
+    return applyQueryMark(out, query);
+  }
+
+  function buildDisplayItems(rows) {
+    if (!state.foldUnchanged || state.query.trim()) {
+      return rows.map((r, idx) => ({ type: 'row', row: r, idx }));
+    }
+    const CTX = 3;
+    const MIN_FOLD = 8;
+    const items = [];
+    let i = 0;
+    while (i < rows.length) {
+      if (rows[i].k !== 'eq') {
+        items.push({ type: 'row', row: rows[i], idx: i });
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < rows.length && rows[j].k === 'eq') j++;
+      const runLen = j - i;
+      const foldStart = i === 0 ? i : i + CTX;
+      const foldEnd = j === rows.length ? j : j - CTX;
+      const hiddenCount = foldEnd - foldStart;
+      const foldKey = `${state.fileIdx}:${foldStart}-${foldEnd}`;
+
+      if (hiddenCount >= MIN_FOLD && !state.expandedFolds.has(foldKey)) {
+        for (let k = i; k < foldStart; k++) items.push({ type: 'row', row: rows[k], idx: k });
+        items.push({ type: 'fold', foldKey, hiddenCount, startIdx: foldStart, endIdx: foldEnd });
+        for (let k = foldEnd; k < j; k++) items.push({ type: 'row', row: rows[k], idx: k });
+      } else {
+        for (let k = i; k < j; k++) items.push({ type: 'row', row: rows[k], idx: k });
+      }
+      i = j;
+    }
+    return items;
+  }
+
+  function findHunkAnchors(rows) {
+    const anchors = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].k !== 'eq' && (i === 0 || rows[i - 1].k === 'eq')) {
+        anchors.push(i);
+      }
+    }
+    return anchors;
+  }
+
+  function render() {
+    const files = DATA.files || [];
+    if (!files.length) {
+      root.innerHTML = '<div style="padding:20px;">暂无可展示的伴随文件。</div>';
+      return;
+    }
+    const f = files[state.fileIdx];
+    const v = f.verify || {};
+    const items = buildDisplayItems(f.rows);
+    const hunks = findHunkAnchors(f.rows);
+
+    const fileTabsHtml = files.map((file, idx) => {
+      const shortName = file.path.split('/').slice(-2).join('/');
+      const tag = file.status === 'added'
+        ? '<span class="cc-tag-add">ADD</span>'
+        : '<span class="cc-tag-mod">MOD</span>';
+      return `<button class="cc-file-tab ${idx === state.fileIdx ? 'active' : ''}" data-file-idx="${idx}" title="${escHtml(file.path)}">
+        ${tag}
+        <span>${escHtml(shortName)}</span>
+        <span class="cc-stat">+${file.additions}/-${file.deletions}</span>
+      </button>`;
+    }).join('');
+
+    const symOpts = (f.symbols || []).map((s) =>
+      `<option value="${s.header_start}">L${s.header_start} · ${escHtml(s.kind)} ${escHtml(s.qualname)}</option>`
+    ).join('');
+
+    const verifyText = v.ok
+      ? `✓ 校验通过 · ${v.line_count}行 · 锁定定义${v.locked_definitions}行 · 导入${v.locked_imports}行 · 未改动${v.locked_unchanged}行`
+      : `✗ 校验未通过: ${escHtml((v.errors || []).join('; '))}`;
+
+    const showA = state.mode !== 'bc';
+    const showC = state.mode !== 'ab';
+    const totalCols = (showA ? 2 : 0) + 2 + (showC ? 2 : 0);
+
+    const rowsHtml = items.map((it) => {
+      if (it.type === 'fold') {
+        return `<tr class="fold-row" data-fold-key="${it.foldKey}">
+          <td colspan="${totalCols}">⋯ 点击展开中间 ${it.hiddenCount} 行未改动代码（After 与 Companion 完全一致） ⋯</td>
+        </tr>`;
+      }
+      const r = it.row;
+      const rowCls = `cc-row row-${r.k}`;
+      const aHas = r.an !== null;
+      const bHas = r.bn !== null;
+      const isExp = r.r === 'explained';
+      const cRoleCls = `role-${r.r}`;
+      const sidAttr = r.sid ? ` data-sid="${r.sid}"` : '';
+      const bLineAttr = bHas ? ` data-bline="${r.bn}"` : '';
+
+      const aParts = aHas ? splitIndent(r.a) : { indentCols: 0, body: '' };
+      const bParts = bHas ? splitIndent(r.b) : { indentCols: 0, body: '' };
+      const cParts = bHas ? splitIndent(r.c) : { indentCols: 0, body: '' };
+      const aHtml = aHas ? highlightCode(aParts.body, f.language, f.comment_prefix, false, state.query) : '&nbsp;';
+      const bHtml = bHas ? highlightCode(bParts.body, f.language, f.comment_prefix, false, state.query) : '&nbsp;';
+      const cHtml = bHas ? highlightCode(cParts.body, f.language, f.comment_prefix, isExp, state.query) : '&nbsp;';
+
+      const aCols = showA
+        ? `<td class="ln a-ln ${aHas ? 'has-val' : 'is-gap'}">${aHas ? r.an : ''}</td>
+        <td class="code a-code ${aHas ? 'has-val' : 'is-gap'}" style="--cc-ind:${aParts.indentCols}">${aHtml}</td>`
+        : '';
+      const bSep = showA ? ' col-sep' : '';
+      const cCols = showC
+        ? `<td class="ln col-sep c-ln ${bHas ? 'has-val' : 'is-gap'} ${cRoleCls}">${bHas ? r.bn : ''}</td>
+        <td class="code c-code ${bHas ? 'has-val' : 'is-gap'} ${cRoleCls}" style="--cc-ind:${cParts.indentCols}">${cHtml}</td>`
+        : '';
+
+      return `<tr class="${rowCls}" data-ridx="${it.idx}"${sidAttr}${bLineAttr}>
+        ${aCols}
+        <td class="ln${bSep} b-ln ${bHas ? 'has-val' : 'is-gap'}">${bHas ? r.bn : ''}</td>
+        <td class="code b-code ${bHas ? 'has-val' : 'is-gap'}" style="--cc-ind:${bParts.indentCols}">${bHtml}</td>
+        ${cCols}
+      </tr>`;
+    }).join('');
+
+    const colgroupHtml =
+      (showA ? '<col class="c-ln" /><col class="c-code" />' : '') +
+      '<col class="c-ln" /><col class="c-code" />' +
+      (showC ? '<col class="c-ln" /><col class="c-code" />' : '');
+    const theadHtml =
+      (showA ? `<th class="col-ln">#</th><th>Before（${escHtml(f.status === 'added' ? '新增文件，无旧版' : '改动前')}）</th>` : '') +
+      `<th class="col-ln${showA ? ' col-sep' : ''}">#</th><th>After（${escHtml(f.path)}）</th>` +
+      (showC ? '<th class="col-ln col-sep">#</th><th>Companion（中文伴随解释 · 行号对齐）</th>' : '');
+
+    const metaParts = [];
+    if (DATA.meta && DATA.meta.repo && DATA.meta.pr_number) {
+      metaParts.push(`${DATA.meta.repo} #${DATA.meta.pr_number}`);
+    }
+    if (DATA.meta && DATA.meta.base_ref && DATA.meta.head_ref) {
+      metaParts.push(`${DATA.meta.base_ref} ← ${DATA.meta.head_ref}`);
+    }
+    metaParts.push(`当前展示 ${files.length} 个核心文件`);
+
+    root.innerHTML = `
+      <div class="cc-header">
+        <div class="cc-top-row">
+          <div class="cc-title-wrap">
+            <span class="cc-badge">Before | After | Companion</span>
+            <div class="cc-title" title="${escHtml(DATA.title)}">${escHtml(DATA.title)}</div>
+          </div>
+          <div class="cc-meta">${metaParts.map(escHtml).join(' · ')}</div>
+        </div>
+        <div class="cc-file-bar">${fileTabsHtml}</div>
+      </div>
+
+      <div class="cc-toolbar">
+        <div class="cc-btn-group">
+          <button class="cc-btn ${state.mode === '3' ? 'active' : ''}" data-mode="3">Before | After | Companion</button>
+          <button class="cc-btn ${state.mode === 'bc' ? 'active' : ''}" data-mode="bc">After | Companion</button>
+          <button class="cc-btn ${state.mode === 'ab' ? 'active' : ''}" data-mode="ab">Before | After</button>
+          <button class="cc-btn ${state.foldUnchanged ? 'active' : ''}" id="btn-fold">${state.foldUnchanged ? '折叠未改动: 开' : '折叠未改动: 关'}</button>
+          <button class="cc-btn ${state.softWrap ? 'active' : ''}" id="btn-wrap">${state.softWrap ? '自动换行: 开' : '自动换行: 关'}</button>
+        </div>
+        <div class="cc-btn-group">
+          <select class="cc-select" id="sel-sym">
+            <option value="">跳转类 / 函数定义 (${(f.symbols || []).length})</option>
+            ${symOpts}
+          </select>
+          <button class="cc-btn" id="btn-prev" title="上一处改动">↑ 改动</button>
+          <button class="cc-btn" id="btn-next" title="下一处改动">↓ 改动 (${hunks.length})</button>
+          <input class="cc-input" id="inp-search" type="search" placeholder="搜索代码或中文解释..." value="${escHtml(state.query)}" />
+        </div>
+      </div>
+
+      <div class="cc-summary">
+        <div class="cc-summary-text">
+          <strong>${escHtml(f.path)}</strong>${f.summary ? ' — ' + escHtml(f.summary) : ''}
+        </div>
+        <div class="cc-legend">
+          <span class="cc-verify-pill ${v.ok ? 'cc-verify-ok' : 'cc-verify-fail'}">${verifyText}</span>
+        </div>
+      </div>
+
+      <div class="cc-scroller mode-${state.mode} ${state.softWrap ? '' : 'nowrap'}" id="scroller">
+        <table class="cc-table">
+          <colgroup>${colgroupHtml}</colgroup>
+          <thead><tr>${theadHtml}</tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+
+    // Bind events
+    root.querySelectorAll('[data-file-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.fileIdx = Number(btn.dataset.fileIdx);
+        state.hunkCursor = -1;
+        render();
+      });
+    });
+    root.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mode = btn.dataset.mode;
+        render();
+      });
+    });
+    document.getElementById('btn-fold').addEventListener('click', () => {
+      state.foldUnchanged = !state.foldUnchanged;
+      state.expandedFolds.clear();
+      render();
+    });
+    document.getElementById('btn-wrap').addEventListener('click', () => {
+      state.softWrap = !state.softWrap;
+      render();
+    });
+    root.querySelectorAll('[data-fold-key]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        state.expandedFolds.add(tr.dataset.foldKey);
+        render();
+      });
+    });
+
+    const scrollToSelector = (sel) => {
+      const el = root.querySelector(sel);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.remove('jump-flash');
+      void el.offsetWidth;
+      el.classList.add('jump-flash');
+    };
+
+    document.getElementById('sel-sym').addEventListener('change', (e) => {
+      const ln = e.target.value;
+      if (!ln) return;
+      // Ensure line is visible if folded
+      if (!root.querySelector(`tr[data-bline="${ln}"]`)) {
+        state.foldUnchanged = false;
+        render();
+      }
+      scrollToSelector(`tr[data-bline="${ln}"]`);
+    });
+
+    const jumpHunk = (delta) => {
+      if (!hunks.length) return;
+      state.hunkCursor = (state.hunkCursor + delta + hunks.length) % hunks.length;
+      const targetIdx = hunks[state.hunkCursor];
+      scrollToSelector(`tr[data-ridx="${targetIdx}"]`);
+    };
+    document.getElementById('btn-prev').addEventListener('click', () => jumpHunk(-1));
+    document.getElementById('btn-next').addEventListener('click', () => jumpHunk(1));
+
+    const inp = document.getElementById('inp-search');
+    let timer = null;
+    inp.addEventListener('input', (e) => {
+      clearTimeout(timer);
+      const val = e.target.value;
+      timer = setTimeout(() => {
+        state.query = val;
+        render();
+        const fresh = document.getElementById('inp-search');
+        if (fresh) {
+          fresh.focus();
+          fresh.setSelectionRange(val.length, val.length);
+        }
+      }, 180);
+    });
+
+    // Slot hover highlight across After and Companion
+    const tbody = root.querySelector('tbody');
+    let activeSid = null;
+    tbody.addEventListener('mouseover', (e) => {
+      const tr = e.target.closest('tr[data-sid]');
+      const sid = tr ? tr.dataset.sid : null;
+      if (sid === activeSid) return;
+      if (activeSid) {
+        tbody.querySelectorAll(`tr[data-sid="${activeSid}"]`).forEach((r) => r.classList.remove('slot-hl'));
+      }
+      activeSid = sid;
+      if (activeSid) {
+        tbody.querySelectorAll(`tr[data-sid="${activeSid}"]`).forEach((r) => r.classList.add('slot-hl'));
+      }
+    });
+    tbody.addEventListener('mouseleave', () => {
+      if (activeSid) {
+        tbody.querySelectorAll(`tr[data-sid="${activeSid}"]`).forEach((r) => r.classList.remove('slot-hl'));
+        activeSid = null;
+      }
+    });
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>
