@@ -445,6 +445,8 @@
     hitCursor: -1,
   };
 
+  let renderedFilePath = null;
+
   const PY_KW = new Set([
     'False','None','True','and','as','assert','async','await','break','class','continue',
     'def','del','elif','else','except','finally','for','from','global','if','import',
@@ -605,6 +607,45 @@
     return anchors;
   }
 
+  // Re-renders rebuild the whole table; remember the row the reader is looking at
+  // so clearing the search box, toggling folds, or editing a line keeps the place.
+  function captureScrollAnchor(filePath) {
+    const scroller = document.getElementById('scroller');
+    if (!scroller) return null;
+    const sRect = scroller.getBoundingClientRect();
+    const rows = Array.from(scroller.querySelectorAll('tr[data-ridx]'));
+    const anchor = rows.find((tr) => tr.getBoundingClientRect().bottom > sRect.top + 1);
+    if (!anchor) return null;
+    const ridx = Number(anchor.dataset.ridx);
+    if (!Number.isFinite(ridx)) return null;
+    return {
+      filePath,
+      ridx,
+      offset: anchor.getBoundingClientRect().top - sRect.top,
+      scrollTop: scroller.scrollTop,
+      scrollLeft: scroller.scrollLeft
+    };
+  }
+
+  function restoreScrollAnchor(anchor, filePath) {
+    if (!anchor) return;
+    const scroller = document.getElementById('scroller');
+    if (!scroller) return;
+    scroller.scrollLeft = anchor.scrollLeft;
+    if (anchor.filePath !== filePath) return;
+    const rows = Array.from(scroller.querySelectorAll('tr[data-ridx]'));
+    if (!rows.length) {
+      scroller.scrollTop = anchor.scrollTop;
+      return;
+    }
+    // If the anchored row was folded away, fall back to the next visible row.
+    let target = rows.find((tr) => Number(tr.dataset.ridx) === anchor.ridx);
+    if (!target) target = rows.find((tr) => Number(tr.dataset.ridx) >= anchor.ridx);
+    if (!target) target = rows[rows.length - 1];
+    const sRect = scroller.getBoundingClientRect();
+    scroller.scrollTop += target.getBoundingClientRect().top - sRect.top - anchor.offset;
+  }
+
   function render() {
     const files = DATA.files || [];
     if (!files.length) {
@@ -612,6 +653,7 @@
       return;
     }
     const f = files[state.fileIdx];
+    const scrollAnchor = captureScrollAnchor(renderedFilePath);
     const v = f.verify || {};
     const items = buildDisplayItems(f.rows);
     const hunks = findHunkAnchors(f.rows);
@@ -746,6 +788,9 @@
         </table>
       </div>
     `;
+
+    restoreScrollAnchor(scrollAnchor, f.path);
+    renderedFilePath = f.path;
 
     // Bind events
     root.querySelectorAll('[data-file-idx]').forEach((btn) => {
