@@ -646,6 +646,18 @@
     scroller.scrollTop += target.getBoundingClientRect().top - sRect.top - anchor.offset;
   }
 
+  // The file tab strip is its own horizontal scroller; rebuilding the header would
+  // otherwise snap it back to the left edge whenever any control re-renders.
+  function captureFileBarScroll() {
+    const bar = root.querySelector('.cc-file-bar');
+    return bar ? bar.scrollLeft : 0;
+  }
+
+  function restoreFileBarScroll(scrollLeft) {
+    const bar = root.querySelector('.cc-file-bar');
+    if (bar) bar.scrollLeft = scrollLeft;
+  }
+
   function render() {
     const files = DATA.files || [];
     if (!files.length) {
@@ -654,6 +666,7 @@
     }
     const f = files[state.fileIdx];
     const scrollAnchor = captureScrollAnchor(renderedFilePath);
+    const fileBarScroll = captureFileBarScroll();
     const v = f.verify || {};
     const items = buildDisplayItems(f.rows);
     const hunks = findHunkAnchors(f.rows);
@@ -790,6 +803,7 @@
     `;
 
     restoreScrollAnchor(scrollAnchor, f.path);
+    restoreFileBarScroll(fileBarScroll);
     renderedFilePath = f.path;
 
     // Bind events
